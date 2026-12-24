@@ -448,17 +448,17 @@ static int __must_check razer_send_payload_no_response(struct razer_kbd_device *
 /**
  * Function to send to device, get response, and actually check the response
  */
-static int __must_check razer_send_payload(struct razer_kbd_device *device, struct razer_report *request, struct razer_report *response)
+static int __must_check razer_send_payload_locked(struct razer_kbd_device *device, struct razer_report *request, struct razer_report *response)
 {
     int retry;
     int err;
 
+    lockdep_assert_held(&device->lock);
+
     request->crc = razer_calculate_crc(request);
 
     for (retry = 5; retry > 0; retry--) {
-        mutex_lock(&device->lock);
         err = razer_get_report(device->hdev, request, response);
-        mutex_unlock(&device->lock);
         if (err) {
             print_erroneous_report(device->hdev, response, "Invalid Report Length");
             goto retry;
@@ -507,6 +507,49 @@ retry:
         return -EIO;
     }
 }
+
+static int __must_check razer_send_payload(struct razer_kbd_device *device, struct razer_report *request, struct razer_report *response)
+{
+    int err;
+
+    mutex_lock(&device->lock);
+    err = razer_send_payload_locked(device, request, response);
+    mutex_unlock(&device->lock);
+    return err;
+}
+
+#include "razerkbd_thresholds.h"
+
+static ssize_t razer_thresholds_access(struct kobject *kobj, char *buf, loff_t offset, size_t count, bool write)
+{
+    struct razer_kbd_device *device = dev_get_drvdata(kobj_to_dev(kobj));
+    ssize_t result;
+
+    mutex_lock(&device->lock);
+    result = razer_key_thresholds(device, offset, (u8 *)buf, count, write);
+    mutex_unlock(&device->lock);
+    return result;
+}
+
+#ifdef LINUX_HID_CONST_BIN_ATTRIBUTE
+#define RAZER_BIN_ATTR const struct bin_attribute
+#else
+#define RAZER_BIN_ATTR struct bin_attribute
+#endif
+
+static ssize_t razer_thresholds_read(struct file *file, struct kobject *kobj, RAZER_BIN_ATTR *attr,
+                                     char *buf, loff_t offset, size_t count)
+{
+    return razer_thresholds_access(kobj, buf, offset, count, false);
+}
+
+static ssize_t razer_thresholds_write(struct file *file, struct kobject *kobj, RAZER_BIN_ATTR *attr,
+                                      char *buf, loff_t offset, size_t count)
+{
+    return razer_thresholds_access(kobj, buf, offset, count, true);
+}
+
+static BIN_ATTR(key_thresholds, 0660, razer_thresholds_read, razer_thresholds_write, 0);
 
 /**
  * Reads the physical layout of the keyboard.
@@ -6145,6 +6188,13 @@ static int razer_kbd_probe(struct hid_device *hdev, const struct hid_device_id *
         goto exit_free;
     }
 
+    if (dev->usb_pid == USB_DEVICE_ID_RAZER_HUNTSMAN_V2_ANALOG &&
+        dev->usb_interface_protocol == USB_INTERFACE_PROTOCOL_MOUSE) {
+        /* Optional capability. Failure must not prevent ordinary typing. */
+        if (device_create_bin_file(&hdev->dev, &bin_attr_key_thresholds))
+            hid_warn(hdev, "failed to create key_thresholds\n");
+    }
+
     // Leave autosuspend on for laptops
     if (!is_blade_laptop(dev)) {
         usb_disable_autosuspend(usb_dev);
@@ -6173,6 +6223,8 @@ static void razer_kbd_disconnect(struct hid_device *hdev)
     // Other interfaces are actual key-emitting devices
     if(intf->cur_altsetting->desc.bInterfaceProtocol == USB_INTERFACE_PROTOCOL_MOUSE) {
         // If the currently bound device is the control (mouse) interface
+        if (dev->usb_pid == USB_DEVICE_ID_RAZER_HUNTSMAN_V2_ANALOG)
+            device_remove_bin_file(&hdev->dev, &bin_attr_key_thresholds);
         device_remove_file(&hdev->dev, &dev_attr_version);
         device_remove_file(&hdev->dev, &dev_attr_firmware_version);                      // Get the firmware version
         device_remove_file(&hdev->dev, &dev_attr_device_serial);                         // Get serial number

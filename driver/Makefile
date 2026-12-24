@@ -7,6 +7,11 @@ ifeq ($(HAS_HID_BUFSIZE),y)
     ccflags-y += -DLINUX_HID_REPORT_RAW_EVENT_WITH_BUFFER_SIZE
 endif
 
+# Newer sysfs binary attribute callbacks take a const attribute.
+ifneq ($(shell grep -E 'ssize_t .*read.*const struct bin_attribute' $(srctree)/include/linux/sysfs.h),)
+    ccflags-y += -DLINUX_HID_CONST_BIN_ATTRIBUTE
+endif
+
 obj-m := razerkbd.o razermouse.o razerkraken.o razeraccessory.o
 
 razerkbd-y := razerkbd_driver.o razercommon.o razerchromacommon.o compat.o

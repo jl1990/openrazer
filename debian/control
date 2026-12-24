@@ -89,6 +89,7 @@ Depends: ${misc:Depends},
          openrazer-daemon (= ${binary:Version}),
          python3-dbus,
          python3-gi,
+         python3-evdev,
          python3-numpy
 Conflicts: python3-razer
 Provides: python3-razer

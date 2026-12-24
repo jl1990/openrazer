@@ -705,3 +705,26 @@ def set_starlight_dual_effect(self, red1, green1, blue1, red2, green2, blue2, sp
     self.set_persistence("backlight", "effect", 'starlightDual')
     self.set_persistence("backlight", "speed", int(speed))
     self.zone["backlight"]["colors"][0:6] = int(red1), int(green1), int(blue1), int(red2), int(green2), int(blue2)
+
+
+@endpoint('razer.device.analog', 'getKeyThresholds', in_sig='y', out_sig='yy')
+def get_key_thresholds(self, key_id):
+    """Read the normal layer's press and release bytes for an AT-101 position."""
+    with open(self.get_driver_path('key_thresholds'), 'rb', buffering=0) as driver_file:
+        pair = os.pread(driver_file.fileno(), 2, int(key_id) * 2)
+    if len(pair) != 2:
+        raise OSError("Incomplete keyboard threshold response")
+    return pair[0], pair[1]
+
+
+@endpoint('razer.device.analog', 'setKeyThresholds', in_sig='yyy')
+def set_key_thresholds(self, key_id, press, release):
+    """Update only the current working copy. Never persist these values."""
+    if not 15 <= press <= 250 or not 5 <= release <= press - 10:
+        raise ValueError("Invalid keyboard thresholds")
+    fd = os.open(self.get_driver_path('key_thresholds'), os.O_WRONLY)
+    try:
+        if os.pwrite(fd, bytes((press, release)), int(key_id) * 2) != 2:
+            raise OSError("Incomplete keyboard threshold write")
+    finally:
+        os.close(fd)

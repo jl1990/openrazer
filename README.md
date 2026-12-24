@@ -1,6 +1,8 @@
 # [OpenRazer](https://openrazer.github.io/)
 
 A collection of Linux drivers for Razer devices - providing kernel drivers, DBus services and Python bindings to interact with the DBus interface.
+[Huntsman V2 Analog on Linux — thresholds, joystick, driving and Rapid Trigger](HUNTSMAN_ANALOG.md)
+
 
 ## Something not working?
 

@@ -1,1 +1,3 @@
 usr/lib/python3/dist-packages/openrazer/
+usr/bin/openrazer-analog
+usr/bin/openrazer-thresholds

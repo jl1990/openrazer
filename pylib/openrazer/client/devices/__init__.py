@@ -52,6 +52,7 @@ class RazerDevice(object):
             'set_low_battery_threshold': self._has_feature('razer.device.power', 'setLowBatteryThreshold'),
 
             'keyboard_layout': self._has_feature('razer.device.misc', 'getKeyboardLayout'),
+            'key_thresholds': self._has_feature('razer.device.analog', ('getKeyThresholds', 'setKeyThresholds')),
             'game_mode_led': self._has_feature('razer.device.led.gamemode'),
             'keyswitch_optimization': self._has_feature('razer.device.misc.keyswitchoptimization', ('getKeyswitchOptimization', 'setKeyswitchOptimization')),
             'macro_mode_led': self._has_feature('razer.device.led.macromode', 'setMacroMode'),
@@ -229,6 +230,8 @@ class RazerDevice(object):
             self._dbus_interfaces['dpi'] = _dbus.Interface(self._dbus, "razer.device.dpi")
         if self.has('battery'):
             self._dbus_interfaces['power'] = _dbus.Interface(self._dbus, "razer.device.power")
+        if self.has('key_thresholds'):
+            self._dbus_interfaces['key_thresholds'] = _dbus.Interface(self._dbus, "razer.device.analog")
         if self.has('game_mode_led'):
             self._dbus_interfaces['game_mode_led'] = _dbus.Interface(self._dbus, "razer.device.led.gamemode")
         if self.has('keyswitch_optimization'):

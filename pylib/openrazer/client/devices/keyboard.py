@@ -4,11 +4,63 @@
 Contains functionality specific to keyboard-like devices
 """
 
-from openrazer.client.constants import MACRO_LED_STATIC, MACRO_LED_BLINK
+from collections.abc import Iterator, Mapping
+from contextlib import ExitStack, contextmanager
+
+from openrazer.client.constants import HUNTSMAN_KEY_IDS, MACRO_LED_STATIC, MACRO_LED_BLINK
 from openrazer.client.devices import RazerDevice as __RazerDevice, BaseDeviceFactory as __BaseDeviceFactory
 
 
+def _encode_thresholds(press_mm: float, release_mm: float) -> tuple[int, int]:
+    """Quantize to the nearest hardware step without silently clamping values."""
+    press = round((press_mm - 1.5) * 255 / 2.1)
+    release = round((release_mm - 1.5) * 255 / 2.1)
+    if not 15 <= press <= 250 or not 5 <= release <= press - 10:
+        raise ValueError("Press must be 1.62–3.56 mm and release at least 1.54 mm and about 0.083 mm above the press point")
+    return press, release
+
+
 class RazerKeyboard(__RazerDevice):
+    def _threshold_key(self, key: str) -> int:
+        if not self.has('key_thresholds'):
+            raise NotImplementedError("This device or driver has no keyboard threshold support")
+        try:
+            return HUNTSMAN_KEY_IDS[key.upper()]
+        except KeyError:
+            raise ValueError(f"Unknown physical key: {key}") from None
+
+    def get_key_thresholds(self, key: str) -> tuple[float, float]:
+        """Get estimated press and release depths in mm for a physical US key position."""
+        key_id = self._threshold_key(key)
+        press, release = self._dbus_interfaces['key_thresholds'].getKeyThresholds(key_id)
+        return 1.5 + press * 2.1 / 255, 1.5 + release * 2.1 / 255
+
+    def set_key_thresholds(self, key: str, press_mm: float, release_mm: float) -> None:
+        """Set depths in mm in the working profile only. A reconnect reloads the saved profile."""
+        key_id = self._threshold_key(key)
+        pair = _encode_thresholds(press_mm, release_mm)
+        self._dbus_interfaces['key_thresholds'].setKeyThresholds(key_id, *pair)
+
+    @contextmanager
+    def temporary_key_thresholds(self, changes: Mapping[str, tuple[float, float]]) -> Iterator[None]:
+        """Apply press/release pairs in mm, then restore exact bytes even on partial failure.
+
+        Do not switch profiles or change mode while the context is active.
+        """
+        updates = {self._threshold_key(key): _encode_thresholds(*pair) for key, pair in changes.items()}
+        interface = self._dbus_interfaces['key_thresholds']
+        original = {key: interface.getKeyThresholds(key) for key in updates}
+        for press, release in original.values():
+            if not 15 <= press <= 250 or not 5 <= release <= press - 10:
+                raise ValueError("Original thresholds cannot be restored safely")
+        with ExitStack() as restore:
+            for key, pair in updates.items():
+                if original[key] != pair:
+                    # An interrupted transfer may already have reached the device.
+                    restore.callback(interface.setKeyThresholds, key, *original[key])
+                    interface.setKeyThresholds(key, *pair)
+            yield
+
     @property
     def game_mode_led(self) -> bool:
         """

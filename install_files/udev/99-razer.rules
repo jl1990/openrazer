@@ -1,4 +1,8 @@
 ACTION!="add", GOTO="razer_end"
+# Match the HID and USB-interface ancestors in separate rules.
+SUBSYSTEM=="hidraw", KERNELS=="0003:1532:0266.*", ENV{.OPENRAZER_DEPTH}="1"
+ENV{.OPENRAZER_DEPTH}=="1", ATTRS{bInterfaceNumber}=="01", GROUP="plugdev", MODE="0640"
+
 SUBSYSTEMS=="usb|input|hid", ATTRS{idVendor}=="1532", GOTO="razer_vendor"
 GOTO="razer_end"
 

@@ -3,6 +3,7 @@
 """
 Keyboards class
 """
+import os
 import re
 
 from openrazer_daemon.hardware.device_base import RazerDeviceBrightnessSuspend as _RazerDeviceBrightnessSuspend
@@ -602,6 +603,12 @@ class RazerHuntsmanV2Analog(_RazerDeviceBrightnessSuspend):
                'set_custom_effect', 'set_key_row', 'get_keyboard_layout']
 
     DEVICE_IMAGE = "https://dl.razerzone.com/src/4023-1-EN-v1.png"
+
+    def load_methods(self):
+        # Older razerkbd modules do not expose the binary attribute.
+        if os.path.isfile(self.get_driver_path('key_thresholds')):
+            self.methods_internal.extend(['get_key_thresholds', 'set_key_thresholds'])
+        super().load_methods()
 
 
 class RazerHuntsmanV3Pro(_RazerDeviceBrightnessSuspend):

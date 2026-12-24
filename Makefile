@@ -74,6 +74,8 @@ python_library_install:
 	@make --no-print-directory -C pylib install
 
 ubuntu_python_library_install:
+	install -Dm755 scripts/openrazer-analog $(DESTDIR)$(PREFIX)/bin/openrazer-analog
+	install -Dm755 examples/huntsman_thresholds.py $(DESTDIR)$(PREFIX)/bin/openrazer-thresholds
 	@echo -e "\n::\033[34m Installing OpenRazer python library\033[0m"
 	@echo "====================================================="
 	@make --no-print-directory -C pylib ubuntu_install

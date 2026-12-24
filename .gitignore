@@ -65,3 +65,19 @@ dist
 /driver/*.mod
 /driver/*.mod.c
 /driver/.*.cmd
+
+# Private agent workspaces and local overrides
+.claude/
+.codex/
+.cursor/
+.gemini/
+.windsurf/
+.continue/
+.aider*
+.agents/
+.agent/
+.opencode/
+*.local.*
+*.local
+.env
+.env.*
