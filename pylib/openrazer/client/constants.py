@@ -35,14 +35,8 @@ POLL_500HZ = 500
 POLL_250HZ = 250
 POLL_125HZ = 125
 
-# Physical AT-101 positions, not Linux keycodes or USB HID usages.
-# https://github.com/janeblower/easyrazer/blob/master/crates/core/src/keymap.rs
-HUNTSMAN_KEY_IDS = {
-    'GRAVE': 1, **dict(zip('1234567890', range(2, 12))), 'MINUS': 12, 'EQUAL': 13,
-    'BACKSPACE': 15, 'TAB': 16, **dict(zip('QWERTYUIOP', range(17, 27))),
-    'LEFTBRACE': 27, 'RIGHTBRACE': 28, 'BACKSLASH': 29,
-    **dict(zip('ASDFGHJKL', range(31, 40))), 'SEMICOLON': 40, 'APOSTROPHE': 41,
-    'NON_US_POUND': 42, 'ENTER': 43, 'NON_US_BACKSLASH': 45,
-    **dict(zip('ZXCVBNM', range(46, 53))), 'COMMA': 53, 'PERIOD': 54, 'SLASH': 55,
-    'SPACE': 61,
-}
+# Analog support is optional for clients connecting to a remote daemon.
+try:
+    from openrazer_daemon.analog.spec import KEY_IDS as HUNTSMAN_KEY_IDS
+except ImportError:
+    HUNTSMAN_KEY_IDS = {}

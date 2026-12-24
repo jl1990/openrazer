@@ -3,63 +3,86 @@
 
 import multiprocessing
 import os
-import signal
 import tempfile
 import time
 import unittest
-import shutil
+from unittest.mock import patch
+
+import dbus
 import openrazer.client
 import openrazer_daemon.daemon
 import openrazer._fake_driver as fake_driver
 
 
-def run_daemon(daemon_dir, driver_dir):
-    # TODO console_log false
-    daemon = openrazer_daemon.daemon.RazerDaemon(verbose=True, console_log=False, test_dir=driver_dir)
+def run_daemon(driver_dir, ready):
+    # The fixture uses files owned by the runner, never the host's HID nodes.
+    with patch.object(openrazer_daemon.daemon.RazerDaemon, '_check_plugdev_group', return_value=True):
+        daemon = openrazer_daemon.daemon.RazerDaemon(verbose=True, console_log=False, test_dir=driver_dir)
+    ready.set()
     daemon.run()
 
 
-class DeviceManagerTest(unittest.TestCase):
+class FakeKeyboardTest(unittest.TestCase):
+    keyboard = 'razerblackwidowchroma'
+
     @classmethod
     def setUpClass(cls):
-        cls._daemon_dir = tempfile.mkdtemp(prefix='tmp_', suffix='_daemondata')
-        cls._tmp_dir = tempfile.mkdtemp(prefix='tmp_', suffix='_daemontest')
+        if dbus.SessionBus().name_has_owner('org.razer'):
+            raise RuntimeError('Run the integration suite in an isolated dbus-run-session')
 
+        directory = tempfile.TemporaryDirectory(suffix='_daemontest')
+        cls.addClassCleanup(directory.cleanup)
         cls._bw_serial = 'IO0000000000001'
-        cls._bw_chroma = fake_driver.FakeDevice('razerblackwidowchroma', serial=cls._bw_serial, tmp_dir=cls._tmp_dir)
-        print("Created BlackWidow Chroma endpoints")
+        cls._bw_chroma = fake_driver.FakeDevice(cls.keyboard, serial=cls._bw_serial, tmp_dir=directory.name)
+        cls.addClassCleanup(cls._bw_chroma.close)
 
-        cls._daemon_proc = multiprocessing.Process(target=run_daemon, args=(cls._daemon_dir, cls._tmp_dir))
-        cls._daemon_proc.start()
-        print("Started daemon")
-        time.sleep(5)
+        # Fork inherits the parent client's D-Bus connection without a GLib main loop.
+        context = multiprocessing.get_context('spawn')
+        ready = context.Event()
+        child = context.Process(target=run_daemon, args=(directory.name, ready))
+        child.start()
+        cls.addClassCleanup(cls._stop_daemon, child)
+        if not ready.wait(10) or not child.is_alive():
+            raise RuntimeError('Simulated daemon failed to start')
 
-    @classmethod
-    def tearDownClass(cls):
-        print("Stopping daemon")
-        os.kill(cls._daemon_proc.pid, signal.SIGINT)
-        time.sleep(3)
-        if cls._daemon_proc.is_alive():
-            print("Daemon still alive...")
-            time.sleep(8)
-            if cls._daemon_proc.is_alive():
-                cls._daemon_proc.terminate()
-
-        if cls._daemon_proc.is_alive():
-            print("Failed to kill daemon")
-
-        cls._bw_chroma.close()
-
-        shutil.rmtree(cls._tmp_dir)
-        shutil.rmtree(cls._daemon_dir)
-
-        time.sleep(5)
+    @staticmethod
+    def _stop_daemon(child):
+        if child.is_alive():
+            child.terminate()
+            child.join(5)
+        if child.is_alive():
+            child.kill()
+        child.join()
+        child.close()
 
     def setUp(self):
-        self._bw_chroma.create_endpoints()
+        # Reset endpoint files, then restore the fake driver's read-only directory.
+        directory = self._bw_chroma._tmp_dir
+        os.chmod(directory, 0o755)
+        try:
+            self._bw_chroma.create_endpoints()
+        finally:
+            os.chmod(directory, 0o555)
 
         self.device_manager = openrazer.client.DeviceManager()
 
+
+class WheelTest(FakeKeyboardTest):
+    keyboard = 'razerblackwidowv4'
+
+    def test_device_keyboard_effect_wheel(self):
+        device = self.device_manager.devices[0]
+
+        device.fx.wheel(openrazer.client.constants.WHEEL_LEFT)
+        self.assertEqual(self._bw_chroma.get('matrix_effect_wheel'), str(openrazer.client.constants.WHEEL_LEFT))
+        device.fx.wheel(openrazer.client.constants.WHEEL_RIGHT)
+        self.assertEqual(self._bw_chroma.get('matrix_effect_wheel'), str(openrazer.client.constants.WHEEL_RIGHT))
+
+        with self.assertRaises(ValueError):
+            device.fx.wheel('lalala')
+
+
+class DeviceManagerTest(FakeKeyboardTest):
     def test_device_list(self):
         self.assertEqual(len(self.device_manager.devices), 1)
 
@@ -113,27 +136,27 @@ class DeviceManagerTest(unittest.TestCase):
     def test_device_keyboard_game_mode(self):
         device = self.device_manager.devices[0]
 
-        self._bw_chroma.set('mode_game', '1')
+        self._bw_chroma.set('game_led_state', '1')
         self.assertTrue(device.game_mode_led)
         device.game_mode_led = False
-        self.assertEqual(self._bw_chroma.get('mode_game'), '0')
+        self.assertEqual(self._bw_chroma.get('game_led_state'), '0')
         device.game_mode_led = True
-        self.assertEqual(self._bw_chroma.get('mode_game'), '1')
+        self.assertEqual(self._bw_chroma.get('game_led_state'), '1')
 
     def test_device_keyboard_macro_mode(self):
         device = self.device_manager.devices[0]
 
-        self._bw_chroma.set('mode_macro', '1')
+        self._bw_chroma.set('macro_led_state', '1')
         self.assertTrue(device.macro_mode_led)
         device.macro_mode_led = False
-        self.assertEqual(self._bw_chroma.get('mode_macro'), '0')
+        self.assertEqual(self._bw_chroma.get('macro_led_state'), '0')
         device.macro_mode_led = True
-        self.assertEqual(self._bw_chroma.get('mode_macro'), '1')
+        self.assertEqual(self._bw_chroma.get('macro_led_state'), '1')
 
-        self._bw_chroma.set('mode_macro_effect', '0')
+        self._bw_chroma.set('macro_led_effect', '0')
         self.assertEqual(device.macro_mode_led_effect, openrazer.client.constants.MACRO_LED_STATIC)
         device.macro_mode_led_effect = openrazer.client.constants.MACRO_LED_BLINK
-        self.assertEqual(self._bw_chroma.get('mode_macro'), str(openrazer.client.constants.MACRO_LED_BLINK))
+        self.assertEqual(self._bw_chroma.get('macro_led_effect'), str(openrazer.client.constants.MACRO_LED_BLINK))
 
     def test_device_keyboard_effect_none(self):
         device = self.device_manager.devices[0]
@@ -159,17 +182,6 @@ class DeviceManagerTest(unittest.TestCase):
 
         with self.assertRaises(ValueError):
             device.fx.wave('lalala')
-
-    def test_device_keyboard_effect_wheel(self):
-        device = self.device_manager.devices[0]
-
-        device.fx.wheel(openrazer.client.constants.WHEEL_LEFT)
-        self.assertEqual(self._bw_chroma.get('matrix_effect_wheel'), str(openrazer.client.constants.WHEEL_LEFT))
-        device.fx.wheel(openrazer.client.constants.WHEEL_RIGHT)
-        self.assertEqual(self._bw_chroma.get('matrix_effect_wheel'), str(openrazer.client.constants.WHEEL_RIGHT))
-
-        with self.assertRaises(ValueError):
-            device.fx.wheel('lalala')
 
     def test_device_keyboard_effect_static(self):
         device = self.device_manager.devices[0]
@@ -280,7 +292,8 @@ class DeviceManagerTest(unittest.TestCase):
 
         device.fx.advanced.draw()
         custom_effect_payload = self._bw_chroma.get('matrix_custom_frame', binary=True)
-        self.assertEqual(custom_effect_payload[:4], b'\x00\xFF\x00\xFF')
+        # Row 0, columns 0 through 21, followed by the first RGB pixel.
+        self.assertEqual(custom_effect_payload[:6], b'\x00\x00\x15\xFF\x00\xFF')
 
         device.fx.advanced.matrix.to_framebuffer()  # Save 255, 0, 255
         device.fx.advanced.matrix.reset()  # Clear FB
@@ -289,7 +302,7 @@ class DeviceManagerTest(unittest.TestCase):
 
         device.fx.advanced.draw_fb_or()  # Draw FB or'd with Matrix
         custom_effect_payload = self._bw_chroma.get('matrix_custom_frame', binary=True)
-        self.assertEqual(custom_effect_payload[:4], b'\x00\xFF\xFF\xFF')
+        self.assertEqual(custom_effect_payload[:6], b'\x00\x00\x15\xFF\xFF\xFF')
 
         # Append that to FB
         device.fx.advanced.matrix.to_framebuffer_or()

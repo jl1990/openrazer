@@ -1,0 +1,70 @@
+name: Analog keyboard packages
+
+on:
+  push:
+    branches: [huntsman-v2-analog]
+  pull_request:
+    branches: [huntsman-v2-analog]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Install build and test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential debhelper dh-dkms dh-python dkms fakeroot kmod linux-headers-generic \
+            python3-setuptools python3-dbus python3-daemonize python3-evdev python3-gi \
+            python3-numpy python3-pytest python3-pyudev python3-setproctitle dbus-daemon
+
+      - name: Run offline tests with simulated HID input
+        run: |
+          cc -std=gnu11 -Wall -Wextra -Werror scripts/tests/test_key_thresholds.c -o "$RUNNER_TEMP/thresholds"
+          "$RUNNER_TEMP/thresholds"
+          export HOME="$RUNNER_TEMP/test-home"
+          export XDG_CONFIG_HOME="$HOME/.config" XDG_CACHE_HOME="$HOME/.cache"
+          export XDG_DATA_HOME="$HOME/.local/share" XDG_STATE_HOME="$HOME/.local/state"
+          mkdir -p "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME" "$XDG_DATA_HOME" "$XDG_STATE_HOME"
+          PYTHONPATH=.:daemon:pylib dbus-run-session -- /usr/bin/python3 -m pytest -q \
+            daemon/tests pylib/tests scripts/tests
+
+      - name: Build packages and compile the packaged DKMS source
+        run: |
+          export PATH="/usr/bin:$PATH"
+          scripts/build-analog-debs.sh "$RUNNER_TEMP/debs"
+          cd "$RUNNER_TEMP/debs"
+          sha256sum --check SHA256SUMS
+          dpkg-deb -x openrazer-daemon_*.deb "$RUNNER_TEMP/runtime"
+          dpkg-deb -x python3-openrazer_*.deb "$RUNNER_TEMP/runtime"
+          modules="$RUNNER_TEMP/runtime/usr/lib/python3/dist-packages"
+          test -f "$modules/openrazer_daemon/analog/service.py"
+          test -x "$RUNNER_TEMP/runtime/usr/lib/openrazer/check-analog-upstream.sh"
+          test -f "$modules/openrazer_daemon/analog/events.py"
+          test -f "$modules/openrazer/client/analog_events.py"
+          test -f "$modules/openrazer/analog_diagnostics.py"
+          test -f "$modules/openrazer/analog_worker.py"
+          dpkg-deb -x openrazer-driver-dkms_*.deb "$RUNNER_TEMP/modules"
+          headers=$(ls -d /usr/src/linux-headers-*-generic | sort -V | tail -1)
+          test -f "$headers/Makefile"
+          cd "$RUNNER_TEMP"/modules/usr/src/openrazer-driver-*
+          make -j2 KERNELDIR="$headers" driver
+          test "$(modinfo -F version driver/razerkbd.ko)" = "$(dpkg-deb -f "$RUNNER_TEMP"/debs/openrazer-driver-dkms_*.deb Version)"
+
+      - name: Archive binary packages and checksums
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: openrazer-analog-${{ github.sha }}
+          path: ${{ runner.temp }}/debs/
+          if-no-files-found: error
+          retention-days: 14

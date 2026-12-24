@@ -214,7 +214,7 @@ class EffectSync(object):
                     else:
                         pargs = args[0:3]  # limit args to first 3, as setBreathDual gives 6 args and setBreathTriple gives 9 args
 
-                    if effect_name == 'setBreathRandom':
+                    if effect_name in ('setBreathRandom', 'setBreathSingle'):
                         effect_func = getattr(self._parent, 'setPulsate', None)
                         if effect_func is not None:
                             # setPulsate doesn't take any argument
@@ -229,6 +229,7 @@ class EffectSync(object):
                         if effect_func is not None:
                             effect_func(*pargs)
 
+                    if effect_name == 'setBreathRandom':
                         effect_func = getattr(self._parent, 'setScrollBreathRandom', None)
                         if effect_func is not None:
                             effect_func(*args)
@@ -246,18 +247,6 @@ class EffectSync(object):
                             effect_func(*args)
 
                     if effect_name == 'setBreathSingle':
-                        if effect_func is not None:
-                            effect_func(*pargs)
-                        effect_func = getattr(self._parent, 'setScrollPulsate', None)
-                        if effect_func is not None:
-                            effect_func(*pargs)
-                        effect_func = getattr(self._parent, 'setLogoPulsate', None)
-                        if effect_func is not None:
-                            effect_func(*pargs)
-                        effect_func = getattr(self._parent, 'setBacklightPulsate', None)
-                        if effect_func is not None:
-                            effect_func(*pargs)
-
                         effect_func = getattr(self._parent, 'setScrollBreathSingle', None)
                         if effect_func is not None:
                             effect_func(*args)

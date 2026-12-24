@@ -2,6 +2,7 @@
 
 from collections.abc import Iterable
 import dbus as _dbus  # type: ignore
+from openrazer.client.constants import HUNTSMAN_KEY_IDS
 from openrazer.client.fx import RazerFX as _RazerFX
 from xml.etree import ElementTree as _ET
 
@@ -52,7 +53,11 @@ class RazerDevice(object):
             'set_low_battery_threshold': self._has_feature('razer.device.power', 'setLowBatteryThreshold'),
 
             'keyboard_layout': self._has_feature('razer.device.misc', 'getKeyboardLayout'),
-            'key_thresholds': self._has_feature('razer.device.analog', ('getKeyThresholds', 'setKeyThresholds')),
+            'key_thresholds': bool(HUNTSMAN_KEY_IDS) and self._has_feature('razer.device.analog', ('getKeyThresholds', 'setKeyThresholds')),
+            'analog_service': bool(HUNTSMAN_KEY_IDS) and self._has_feature('razer.device.analog', (
+                'getKeyThresholds', 'setKeyThresholds', 'getAnalogInfo', 'applyAnalogThresholds',
+                'restoreAnalogThresholds', 'startAnalog', 'getAnalogStatus', 'stopAnalog',
+                'getAnalogRules', 'setAnalogRules')),
             'game_mode_led': self._has_feature('razer.device.led.gamemode'),
             'keyswitch_optimization': self._has_feature('razer.device.misc.keyswitchoptimization', ('getKeyswitchOptimization', 'setKeyswitchOptimization')),
             'macro_mode_led': self._has_feature('razer.device.led.macromode', 'setMacroMode'),

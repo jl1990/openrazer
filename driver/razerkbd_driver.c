@@ -520,6 +520,21 @@ static int __must_check razer_send_payload(struct razer_kbd_device *device, stru
 
 #include "razerkbd_thresholds.h"
 
+static ssize_t razer_attr_read_active_profile(struct device *dev, struct device_attribute *attr, char *buf)
+{
+    struct razer_kbd_device *device = dev_get_drvdata(dev);
+    int profile;
+
+    mutex_lock(&device->lock);
+    profile = razer_read_active_profile(device);
+    mutex_unlock(&device->lock);
+    if (profile < 0)
+        return profile;
+    return sysfs_emit(buf, "%d\n", profile);
+}
+
+static DEVICE_ATTR(active_profile, 0440, razer_attr_read_active_profile, NULL);
+
 static ssize_t razer_thresholds_access(struct kobject *kobj, char *buf, loff_t offset, size_t count, bool write)
 {
     struct razer_kbd_device *device = dev_get_drvdata(kobj_to_dev(kobj));
@@ -6191,6 +6206,8 @@ static int razer_kbd_probe(struct hid_device *hdev, const struct hid_device_id *
     if (dev->usb_pid == USB_DEVICE_ID_RAZER_HUNTSMAN_V2_ANALOG &&
         dev->usb_interface_protocol == USB_INTERFACE_PROTOCOL_MOUSE) {
         /* Optional capability. Failure must not prevent ordinary typing. */
+        if (device_create_file(&hdev->dev, &dev_attr_active_profile))
+            hid_warn(hdev, "failed to create active_profile\n");
         if (device_create_bin_file(&hdev->dev, &bin_attr_key_thresholds))
             hid_warn(hdev, "failed to create key_thresholds\n");
     }
@@ -6223,8 +6240,10 @@ static void razer_kbd_disconnect(struct hid_device *hdev)
     // Other interfaces are actual key-emitting devices
     if(intf->cur_altsetting->desc.bInterfaceProtocol == USB_INTERFACE_PROTOCOL_MOUSE) {
         // If the currently bound device is the control (mouse) interface
-        if (dev->usb_pid == USB_DEVICE_ID_RAZER_HUNTSMAN_V2_ANALOG)
+        if (dev->usb_pid == USB_DEVICE_ID_RAZER_HUNTSMAN_V2_ANALOG) {
+            device_remove_file(&hdev->dev, &dev_attr_active_profile);
             device_remove_bin_file(&hdev->dev, &bin_attr_key_thresholds);
+        }
         device_remove_file(&hdev->dev, &dev_attr_version);
         device_remove_file(&hdev->dev, &dev_attr_firmware_version);                      // Get the firmware version
         device_remove_file(&hdev->dev, &dev_attr_device_serial);                         // Get serial number

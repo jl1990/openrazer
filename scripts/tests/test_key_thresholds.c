@@ -12,7 +12,7 @@ struct razer_kbd_device {
     unsigned int transfers, writes, fail_at;
     bool ignore_write;
     u8 assignment[80];
-    u8 status, size;
+    u8 status, size, profile;
 };
 struct razer_report {
     struct { u8 id; } transaction_id, command_id;
@@ -29,15 +29,20 @@ static struct razer_report get_razer_report(u8 cls, u8 cmd, u8 len)
 static int razer_send_payload_locked(struct razer_kbd_device *dev, struct razer_report *req,
                                      struct razer_report *resp)
 {
-    assert(req->transaction_id.id == 0xFF && req->command_class == 2);
-    assert(req->data_size == 80);
-    assert(!req->arguments[0] && req->arguments[1] == 31 && !req->arguments[2]);
+    assert(req->transaction_id.id == 0xFF);
     if (++dev->transfers == dev->fail_at)
         return -ETIMEDOUT;
 
     *resp = *req;
     resp->status = dev->status;
     resp->data_size = dev->size;
+    if (req->command_class == 5) {
+        assert(req->command_id.id == 0x84 && req->data_size == 1 && !req->arguments[0]);
+        resp->arguments[0] = dev->profile;
+        return 0;
+    }
+    assert(req->command_class == 2 && req->data_size == 80);
+    assert(!req->arguments[0] && req->arguments[1] == 31 && !req->arguments[2]);
     if (req->command_id.id == 0x92) {
         memcpy(resp->arguments, dev->assignment, 80);
     } else {
@@ -52,6 +57,25 @@ static int razer_send_payload_locked(struct razer_kbd_device *dev, struct razer_
 
 #include "../../driver/razerkbd_thresholds.h"
 
+static void test_active_profile(void)
+{
+    struct razer_kbd_device dev = {.size = 1, .status = RAZER_CMD_SUCCESSFUL};
+
+    assert(razer_read_active_profile(&dev) == -EIO);
+    for (dev.profile = 1; dev.profile <= 5; dev.profile++)
+        assert(razer_read_active_profile(&dev) == dev.profile);
+    assert(razer_read_active_profile(&dev) == -EIO);
+    dev.profile = 1;
+    dev.size = 0;
+    assert(razer_read_active_profile(&dev) == -EIO);
+    dev.size = 1;
+    dev.status = 1;
+    assert(razer_read_active_profile(&dev) == -EIO);
+    dev.fail_at = dev.transfers + 1;
+    assert(razer_read_active_profile(&dev) == -ETIMEDOUT);
+    assert(!dev.writes);
+}
+
 int main(void)
 {
     struct razer_kbd_device dev = {
@@ -63,6 +87,7 @@ int main(void)
     const loff_t invalid_offsets[] = {-2, 0, 28, 60, 63, 88, 112, 118, 124, 574};
     size_t i;
 
+    test_active_profile();
     for (i = 0; i < sizeof(invalid_offsets) / sizeof(*invalid_offsets); i++)
         assert(razer_key_thresholds(&dev, invalid_offsets[i], pair, 2, false) == -EINVAL);
     for (i = 0; i < sizeof(invalid) / sizeof(*invalid); i++) {

@@ -29,6 +29,21 @@ static int razer_threshold_transfer(struct razer_kbd_device *dev,
     return 0;
 }
 
+/* Read the saved profile number without switching it or selecting a layer. */
+static int razer_read_active_profile(struct razer_kbd_device *dev)
+{
+    struct razer_report request = get_razer_report(0x05, 0x84, 1);
+    struct razer_report response = {0};
+    int err;
+
+    err = razer_threshold_transfer(dev, &request, &response);
+    if (err)
+        return err;
+    if (response.data_size != 1 || response.arguments[0] < 1 || response.arguments[0] > 5)
+        return -EIO;
+    return response.arguments[0];
+}
+
 static int razer_read_assignment(struct razer_kbd_device *dev, u8 id, struct razer_report *response)
 {
     struct razer_report request = get_razer_report(0x02, 0x92, 80);

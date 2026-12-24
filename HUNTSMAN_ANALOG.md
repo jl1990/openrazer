@@ -1,6 +1,6 @@
 # Huntsman V2 Analog on Linux
 
-Experimental support for the USB Huntsman V2 Analog (1532:0266). This fork targets Linux with OpenRazer, python3-evdev and uinput. The packaged commands below use the active desktop user. Nothing starts a mapper at login.
+Experimental support for the USB Huntsman V2 Analog (1532:0266). This fork targets Linux with OpenRazer, python3-evdev and uinput. The packaged commands below use the active desktop user. Automatic activation requires an explicit application rule.
 
 ## Typing and double presses
 
@@ -29,28 +29,41 @@ Start with a short session. The default is 60 seconds. Use `--seconds 600` for t
 From the repository root, run
 
 ```sh
-PYTHONPATH=.:daemon:pylib python3 -m pytest -q daemon/tests/test_key_thresholds.py pylib/tests/test_keyboard_thresholds.py pylib/tests/test_analog.py scripts/tests/test_analog_udev.py
+PYTHONPATH=.:daemon:pylib python3 -m pytest -q daemon/tests/test_key_thresholds.py daemon/tests/test_analog*.py pylib/tests/test_keyboard_thresholds.py pylib/tests/test_analog*.py scripts/tests/test_analog_udev.py
 cc -std=gnu11 -Wall -Wextra -Werror scripts/tests/test_key_thresholds.c -o /tmp/openrazer-threshold-test
 /tmp/openrazer-threshold-test
 ```
 
 Protocol references include [EasyRazer](https://github.com/janeblower/easyrazer/blob/master/docs/en/devices/huntsman-v2-analog/protocol.md) for RAM assignments and [OpenActuation](https://github.com/Monkleys/OpenActuation/blob/main/docs/devices/razer-huntsman-v2-analog.md) for the depth report and AT-101 positions. These are independent community projects. No vendor calibration or factory reset is performed.
 
+## Supervised sessions
+
+Check `device.has("analog_service")` before using `device.analog`. D-Bus exposes the same service on `razer.device.analog`. The daemon imports a legacy Polychromatic profile once into `$XDG_CONFIG_HOME/openrazer/analog/` (default `~/.config/openrazer/analog/`). It retains the original thresholds for restoration, applies only changed positions, and retries recovery after wake, reconnect, profile changes and session exit. All five hardware profiles use the same per-device override.
+
+```python
+api = device.analog
+print(api.info(), api.read("A"))
+api.apply(["A"], release=2.0, remember=True)
+# api.restore(["A"]) removes this preference and restores the original pair.
+```
+
+`api.start({"mode": "stick", "seconds": 60})` returns the token for `api.stop(token)`. Poll `api.status()` for readiness, selected depths, remaining time and summary counters. A worker owns HID and virtual devices. The daemon keeps its control pipe open independently of the GUI. A guard restores typing if the worker dies. A fast pair is a second activation within 40 ms and can be intentional.
+
+`api.rules()` returns the configured executable names and options. `api.set_rules(mapping)` replaces the complete mapping. Pass an empty dictionary to disable matching. Only processes owned by the user qualify, including background processes. Exact names are matched in alphabetical order, including Wine comm names for .exe files when available. Long comm names may be truncated.
+
+## Analog3 extensions
+
+Use `api.subscribe(callback)` on a GLib-compatible loop, then read `api.status()`. The returned function unsubscribes. A null state indicates disconnect. Use `summary=True` on both methods for tray updates without depths. A worker heartbeat supports a two-second stall watchdog. After a manual or emergency stop, matching applications must all exit before automation resumes.
+
+Axis modes accept `--curve linear|soft|sharp`. Add `--statistics` to count pairs under 40 ms in memory. Processing times exclude USB transport and game rendering. For manual calibration use rapid mode with `rapid_keys=["A"]` and `calibrate="A"`. The selected key is suppressed during measurement. Eight consistent cycles produce a suggestion only. Application rules cannot start calibration.
+
 ## Rebuilding the local Ubuntu packages
 
-Upstream master at d2ef6275 still declares version 3.12.1. Build from a disposable copy so the DKMS module and the .debs are versioned together, ahead of the installed 3.12.5 stable packages. Install the build dependencies listed in debian/control first. Use Bash from this checkout and increment the local suffix for each new build.
+Install the build dependencies listed in debian/control. Use a new output directory and increment the version for each local rebuild.
 
 ```bash
-set -eu
-build=$(mktemp -d)
-mkdir "$build/openrazer"
-git ls-files -co --exclude-standard -z | tar --null -T - -cf - | tar -xf - -C "$build/openrazer"
-cd "$build/openrazer"
-version=3.12.5+git20261208.d2ef6275.analog1
-sed -i "1s/(3.12.1) noble/($version) resolute/" debian/changelog
-sed -i "s/3\\.12\\.1/$version/g" Makefile install_files/dkms/dkms.conf driver/razercommon.h daemon/setup.py daemon/openrazer_daemon/daemon.py pylib/setup.py pylib/openrazer/client/device_manager.py
-dpkg-buildpackage -us -uc -b
-ls "$build"/*.deb
+scripts/build-analog-debs.sh ../packages 3.12.5+git20261208.d2ef6275.analog3
+(cd ../packages && sha256sum --check SHA256SUMS)
 ```
 
 This base removes the legacy macro API and razer_urls. Back up the matching official packages before changing an existing installation. After upgrading all four packages, reboot to load all updated modules, or reload the keyboard module and restart the user daemon if testing just the keyboard.

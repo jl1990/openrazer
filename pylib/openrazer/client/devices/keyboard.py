@@ -7,37 +7,37 @@ Contains functionality specific to keyboard-like devices
 from collections.abc import Iterator, Mapping
 from contextlib import ExitStack, contextmanager
 
-from openrazer.client.constants import HUNTSMAN_KEY_IDS, MACRO_LED_STATIC, MACRO_LED_BLINK
+from openrazer.client.constants import MACRO_LED_STATIC, MACRO_LED_BLINK
 from openrazer.client.devices import RazerDevice as __RazerDevice, BaseDeviceFactory as __BaseDeviceFactory
 
 
 def _encode_thresholds(press_mm: float, release_mm: float) -> tuple[int, int]:
     """Quantize to the nearest hardware step without silently clamping values."""
-    press = round((press_mm - 1.5) * 255 / 2.1)
-    release = round((release_mm - 1.5) * 255 / 2.1)
-    if not 15 <= press <= 250 or not 5 <= release <= press - 10:
-        raise ValueError("Press must be 1.62–3.56 mm and release at least 1.54 mm and about 0.083 mm above the press point")
-    return press, release
+    from openrazer_daemon.analog.spec import encode
+    return encode(press_mm, release_mm)
 
 
 class RazerKeyboard(__RazerDevice):
-    def _threshold_key(self, key: str) -> int:
+    def _thresholds(self):
         if not self.has('key_thresholds'):
             raise NotImplementedError("This device or driver has no keyboard threshold support")
-        try:
-            return HUNTSMAN_KEY_IDS[key.upper()]
-        except KeyError:
-            raise ValueError(f"Unknown physical key: {key}") from None
+        from openrazer.client.analog import Analog
+        return Analog(self._dbus_interfaces['key_thresholds'])
+
+    @property
+    def analog(self):
+        """Access supervised sessions and profiles when analog_service is available."""
+        if not self.has('analog_service'):
+            raise NotImplementedError("This device or daemon has no analog service")
+        return self._thresholds()
 
     def get_key_thresholds(self, key: str) -> tuple[float, float]:
         """Get estimated press and release depths in mm for a physical US key position."""
-        key_id = self._threshold_key(key)
-        press, release = self._dbus_interfaces['key_thresholds'].getKeyThresholds(key_id)
-        return 1.5 + press * 2.1 / 255, 1.5 + release * 2.1 / 255
+        return self._thresholds().read(key)
 
     def set_key_thresholds(self, key: str, press_mm: float, release_mm: float) -> None:
         """Set depths in mm in the working profile only. A reconnect reloads the saved profile."""
-        key_id = self._threshold_key(key)
+        key_id = self._thresholds().key_id(key)
         pair = _encode_thresholds(press_mm, release_mm)
         self._dbus_interfaces['key_thresholds'].setKeyThresholds(key_id, *pair)
 
@@ -47,11 +47,13 @@ class RazerKeyboard(__RazerDevice):
 
         Do not switch profiles or change mode while the context is active.
         """
-        updates = {self._threshold_key(key): _encode_thresholds(*pair) for key, pair in changes.items()}
+        thresholds = self._thresholds()
+        updates = {thresholds.key_id(key): _encode_thresholds(*pair) for key, pair in changes.items()}
         interface = self._dbus_interfaces['key_thresholds']
         original = {key: interface.getKeyThresholds(key) for key in updates}
-        for press, release in original.values():
-            if not 15 <= press <= 250 or not 5 <= release <= press - 10:
+        from openrazer_daemon.analog.spec import decode
+        for pair in original.values():
+            if _encode_thresholds(*decode(*pair)) != pair:
                 raise ValueError("Original thresholds cannot be restored safely")
         with ExitStack() as restore:
             for key, pair in updates.items():

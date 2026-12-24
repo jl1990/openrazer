@@ -604,9 +604,41 @@ class RazerHuntsmanV2Analog(_RazerDeviceBrightnessSuspend):
 
     DEVICE_IMAGE = "https://dl.razerzone.com/src/4023-1-EN-v1.png"
 
+    analog_service = None
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if self._testing or 'start_analog' not in self.methods_internal:
+            return
+        from openrazer_daemon.analog.events import AnalogEvents
+        from openrazer_daemon.analog.service import AnalogService
+        try:
+            self.analog_service = AnalogService(self)
+            AnalogEvents(self.__dbus_object_path__, self.analog_service)
+            self.analog_service.attach()
+        except (ValueError, OSError, RecursionError):
+            self.logger.warning('Analog profiles unavailable. Check the device ID and profile files.')
+
+    def _suspend_device(self):
+        if self.analog_service:
+            self.analog_service.pause(True)
+        super()._suspend_device()
+
+    def _resume_device(self):
+        super()._resume_device()
+        if self.analog_service:
+            self.analog_service.pause(False)
+
+    def _close(self):
+        if self.analog_service:
+            self.analog_service.close()
+        super()._close()
+
     def load_methods(self):
         # Older razerkbd modules do not expose the binary attribute.
         if os.path.isfile(self.get_driver_path('key_thresholds')):
+            from openrazer_daemon.dbus_services.dbus_methods.analog import __all__ as analog_methods
+            self.methods_internal.extend(analog_methods)
             self.methods_internal.extend(['get_key_thresholds', 'set_key_thresholds'])
         super().load_methods()
 
