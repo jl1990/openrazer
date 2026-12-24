@@ -2,9 +2,9 @@ name: Analog keyboard packages
 
 on:
   push:
-    branches: [huntsman-v2-analog]
+    branches: [master, huntsman-v2-analog]
   pull_request:
-    branches: [huntsman-v2-analog]
+    branches: [master, huntsman-v2-analog]
   workflow_dispatch:
 
 permissions:
